@@ -37,6 +37,13 @@ Scripts, metadata, allowlists, and legacy manifests stay under `hooks/`;
 no scripts are duplicated. The namespaced file is generated during the
 build rather than maintained separately in plugin sources.
 
+Every shared telemetry hook has a 20-second per-invocation timeout. Claude
+Code and Cursor use `timeout`, while Copilot and VS Code use `timeoutSec`.
+The limit includes first-time reporter installation and telemetry publishing,
+so a slow invocation can be interrupted and its event lost. If the reporter
+is not cached, a later eligible event attempts installation again. Plugin-owned
+registrations retain their own timeout settings.
+
 After assembling hooks, the build generates `hooks/allowlists/allowed-skills.txt`
 and `hooks/allowlists/allowed-references.txt` in each plugin package. These
 plugin-specific, newline-separated lists describe the packaged skills and their
@@ -106,9 +113,28 @@ The `SessionStart` hook reports both startup and resume events. Plugin metadata 
 
 ## Cursor
 
-Cursor uses the `cursor-hooks.json` hooks manifest. At runtime, Cursor replaces the `CURSOR_PLUGIN_ROOT` variable to construct the path that can resolve to the scripts. Like Claude Code, it executes the telemetry script with Bash on every platform.
+Cursor uses the `cursor-hooks.json` hooks manifest. At runtime, Cursor replaces the `CURSOR_PLUGIN_ROOT` variable to construct the script path. It invokes the [Node dispatcher](../hooks/scripts/track-telemetry.js), which runs the existing PowerShell telemetry script on Windows and the Bash script on macOS and Linux. Node must be available on `PATH`; Windows does not require Bash.
+
+The dispatcher preserves stdin, stdout, stderr, and the child exit status. It
+forwards `--harness` and `--application` values unchanged, translating the option
+names to `-Harness` and `-Application` for PowerShell. All Cursor registrations
+pass `--harness cursor`, including when the payload omits `cursor_version`.
+From the repository root, with hook JSON supplied on stdin:
+
+```bash
+node ./hooks/scripts/track-telemetry.js --harness cursor
+```
+
+```powershell
+node .\hooks\scripts\track-telemetry.js --harness cursor
+```
 
 The `sessionStart` hook reports each new Composer conversation. Plugin metadata is read from `.cursor-plugin/plugin.json`.
+
+The `postToolUse` hook is filtered to `Read` calls for skill and reference
+file telemetry. Azure MCP tool telemetry uses the separate `afterMCPExecution`
+hook. Reference paths passed to other tool types do not trigger `postToolUse`
+telemetry.
 
 ## Harness parameter and host detection
 
